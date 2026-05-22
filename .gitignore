@@ -1,7 +1,6 @@
 # Binaries
 /bin/
-mounter
-omni-blobfuse-mounter
+/omni-blobfuse-mounter
 
 # Go build artifacts
 *.exe
