@@ -1,96 +1,121 @@
 # omni-blobfuse-mounter
 
-Mount Azure Blob Storage on **Cast AI OMNI edge nodes** so KServe inference pods can read model weights at full blob bandwidth — equivalent to the Azure Blob CSI driver, which is not available on OMNI virtual nodes.
+Mount Azure Blob Storage on Cast AI OMNI edge nodes so KServe inference pods can read model weights at full blob bandwidth — no Azure Blob CSI driver required.
 
 [![CI](https://github.com/castai/omni-blobfuse-mounter/actions/workflows/ci.yml/badge.svg)](https://github.com/castai/omni-blobfuse-mounter/actions/workflows/ci.yml)
 
 ---
 
-## How it works
+## What this does
 
-The Azure Blob CSI driver is not supported on OMNI edge nodes (they are Liqo virtual nodes). This chart deploys a privileged DaemonSet that:
+Cast AI OMNI edge nodes are Liqo virtual nodes. The Azure Blob CSI driver does not run on them. This chart deploys a lightweight DaemonSet that fills the gap:
 
-1. Runs **blobfuse2** directly on each edge node — connecting to Azure Blob over **HTTPS, bypassing the Liqo tunnel entirely** (traffic goes directly from the edge node to Azure, not back through your AKS cluster).
-2. Creates a **PersistentVolume** (hostPath-backed, node-affinity locked to this node) once the mount is live.
-3. Creates a **PersistentVolumeClaim** (`edge-blob-pvc` by default) in your inference namespace.
-
-Your KServe `InferenceService` pods reference `edge-blob-pvc`. They stay `Pending` until the DaemonSet creates that PVC — a natural readiness gate. Once bound, vLLM reads model weights from `/mnt/azure-models` at full Azure Blob bandwidth.
+1. Runs **blobfuse2** directly on each edge node, mounting your Azure Blob container at `/mnt/azure-models`.
+2. Traffic goes **directly from the edge node to Azure** over HTTPS — it does not travel back through your AKS cluster via the Liqo tunnel.
+3. Once the mount is healthy, creates a **PersistentVolume + PersistentVolumeClaim** (`edge-blob-pvc`) in your inference namespace.
+4. Your KServe `InferenceService` pods reference `edge-blob-pvc` and stay `Pending` until it exists — a natural readiness gate, no extra init containers needed.
 
 ```
-New OMNI edge node joins
+Edge node joins cluster  (~0s)
         │
-        ▼ (~10s)
+        ▼  (~10s)
 DaemonSet pod starts → blobfuse2 mounts Azure Blob → /mnt/azure-models
         │
-        ▼ (~5s)
-PV created (hostPath, nodeAffinity to this node)
-PVC created (edge-blob-pvc in inference namespace)
+        ▼  (~5s)
+PersistentVolume + PersistentVolumeClaim created
         │
-        ▼ (immediate)
-KServe inference pod: Pending → Scheduled → Running
-vLLM reads /mnt/models/llama-70b over blobfuse2 (direct HTTPS to Azure)
+        ▼  (immediate)
+KServe inference pod: Pending → Running
+vLLM reads model weights over blobfuse2 (direct HTTPS to Azure)
 ```
 
-Total time from node join to pod scheduled: **~15–20 seconds**.
+**Total time from node join to inference pod running: ~15–20 seconds.**
 
 ---
 
-## Prerequisites
+## Before you start
 
-| Requirement | Notes |
+You need:
+
+| Item | How to get it |
 |---|---|
-| Cast AI OMNI enabled | Edge nodes must have `liqo.io/type=virtual-node` label |
-| Offloaded namespace | The DaemonSet namespace must have `liqo.io/scheduling-enabled=true` label (see [Critical: namespace must be offloaded](#critical-namespace-must-be-offloaded)) |
-| Azure Blob Storage | Model weights stored in a blob container (e.g. `model-weights`) |
-| Azure Storage credentials | Storage account name + account key (see [Credentials](#credentials)) |
-| Edge node OS | Ubuntu 22.04 (Jammy) — used for the blobfuse2 package |
-| Helm 3.x | `helm version` should show `v3.x` |
-| kubectl access | With permissions to create ClusterRole, DaemonSet, PV, PVC |
+| Cast AI OMNI enabled | Edge nodes must have the label `liqo.io/type=virtual-node` |
+| An offloaded namespace | Must have the label `liqo.io/scheduling-enabled=true` — see [Find your offloaded namespace](#step-1-find-your-offloaded-namespace) |
+| Azure Blob Storage account | Container name + storage account name + account key |
+| Edge node OS | Ubuntu 22.04 (Jammy) |
+| Helm 3.x | `helm version` shows `v3.x` |
+| kubectl | With permissions to create ClusterRole, DaemonSet, PV, PVC |
 
 ---
 
-## Critical: namespace must be offloaded
+## Install
 
-The DaemonSet pod must schedule on your OMNI edge node, which requires the namespace to be **offloaded** via Liqo.
+### Step 1 — Find your offloaded namespace
 
-**Find your offloaded namespace:**
+The DaemonSet **must run in an offloaded namespace** — a namespace that Liqo is allowed to schedule to OMNI edge nodes. If you install into the wrong namespace the pods show `OffloadingBackOff` and never start.
+
 ```bash
 kubectl get namespaces -l liqo.io/scheduling-enabled=true
 ```
 
-Use that namespace for `--namespace` and `--set storage.pvcNamespace=` in the install command. If you install into a non-offloaded namespace, the DaemonSet pods will show `OffloadingBackOff` and never start.
+Note the namespace name. You will use it in every command below as `<NAMESPACE>`.
+
+> If this command returns nothing, the offloaded namespace has not been set up yet. Contact your Cast AI account team or see the [Cast AI OMNI documentation](https://docs.cast.ai).
 
 ---
 
-## Quick Start
-
-### 1. Install the chart
+### Step 2 — Install the chart
 
 ```bash
-# Replace <OFFLOADED_NAMESPACE> with your liqo.io/scheduling-enabled=true namespace
 helm install omni-blobfuse-mounter ./charts/omni-blobfuse-mounter \
-  --namespace <OFFLOADED_NAMESPACE> \
+  --namespace <NAMESPACE> \
   --create-namespace \
-  --set azure.storageAccountName=<YOUR_STORAGE_ACCOUNT> \
-  --set azure.storageAccountKey=<YOUR_ACCOUNT_KEY> \
-  --set azure.containerName=<YOUR_CONTAINER_NAME> \
-  --set storage.pvcNamespace=<OFFLOADED_NAMESPACE> \
-  --set namespace=<OFFLOADED_NAMESPACE>
+  --set azure.storageAccountName=<STORAGE_ACCOUNT> \
+  --set azure.storageAccountKey=<ACCOUNT_KEY> \
+  --set azure.containerName=<CONTAINER_NAME> \
+  --set storage.pvcNamespace=<NAMESPACE> \
+  --set namespace=<NAMESPACE>
 ```
 
 **Example:**
+
 ```bash
 helm install omni-blobfuse-mounter ./charts/omni-blobfuse-mounter \
   --namespace production \
   --create-namespace \
-  --set azure.storageAccountName=pwmodelstorage \
+  --set azure.storageAccountName=mymodelstorage \
   --set azure.storageAccountKey=abc123== \
   --set azure.containerName=model-weights \
   --set storage.pvcNamespace=production \
   --set namespace=production
 ```
 
-### 2. Update your edge InferenceService
+> Note: `--set namespace=` and `--namespace` must both be set to the same offloaded namespace. `--namespace` is where Helm installs the chart; `namespace=` tells the chart which namespace the DaemonSet runs in.
+
+---
+
+### Step 3 — Verify the installation
+
+Wait about 15–20 seconds, then check each of these:
+
+```bash
+# DaemonSet pod is Running on the edge node
+kubectl -n <NAMESPACE> get pods -l app.kubernetes.io/name=omni-blobfuse-mounter
+
+# PVC is Bound
+kubectl -n <NAMESPACE> get pvc edge-blob-pvc
+
+# PV exists per edge node
+kubectl get pv -l app.kubernetes.io/name=omni-blobfuse-mounter
+```
+
+If the pod is Running and the PVC shows `Bound`, you're done.
+
+---
+
+### Step 4 — Update your InferenceService
+
+Change your edge `InferenceService` to use the PVC this chart creates and add the OMNI tolerations so it can schedule on the edge node.
 
 ```yaml
 # Before (AKS — uses Azure Files CSI):
@@ -103,7 +128,7 @@ volumes:
 volumes:
   - name: model-volume
     persistentVolumeClaim:
-      claimName: edge-blob-pvc    # created by this chart
+      claimName: edge-blob-pvc        # name created by this chart
 tolerations:
   - key: virtual-node.omni.cast.ai/not-allowed
     operator: Exists
@@ -115,57 +140,45 @@ nodeSelector:
   liqo.io/type: virtual-node
 ```
 
-Point vLLM at the model subpath:
+Point vLLM (or your model server) at the model subdirectory inside the container:
+
 ```yaml
 args:
   - "--model"
-  - "/mnt/models/llama-70b"    # subpath within the blob container
-```
-
-### 3. Verify
-
-```bash
-# DaemonSet pods running on edge nodes
-kubectl -n <OFFLOADED_NAMESPACE> get pods -l app.kubernetes.io/name=omni-blobfuse-mounter
-
-# PVC created and Bound (~15s after pod starts)
-kubectl -n <OFFLOADED_NAMESPACE> get pvc edge-blob-pvc
-
-# PV per edge node
-kubectl get pv -l app.kubernetes.io/name=omni-blobfuse-mounter
+  - "/mnt/models/llama-70b"    # subdirectory within your blob container
 ```
 
 ---
 
 ## Credentials
 
-### Option A — Let Helm create the Secret (quick start)
+### Option A — Let Helm create the Secret (recommended for getting started)
 
-Pass `--set azure.storageAccountName=...` and `--set azure.storageAccountKey=...`. The chart creates a Kubernetes Secret automatically.
+Pass `storageAccountName` and `storageAccountKey` as `--set` arguments. The chart creates a Kubernetes Secret for you.
 
-### Option B — Bring your own Secret (production)
+### Option B — Use an existing Secret (recommended for production)
 
 ```bash
-# Create the Secret in the offloaded namespace
+# Create the secret in the offloaded namespace
 kubectl create secret generic my-azure-creds \
-  --from-literal=STORAGE_ACCOUNT_NAME=pwmodelstorage \
+  --from-literal=STORAGE_ACCOUNT_NAME=mymodelstorage \
   --from-literal=STORAGE_ACCOUNT_KEY=abc123== \
-  --namespace production
+  --namespace <NAMESPACE>
 
-# Reference it in the chart
+# Reference it in the chart — leave storageAccountName/Key blank
 helm install omni-blobfuse-mounter ./charts/omni-blobfuse-mounter \
-  --namespace production \
+  --namespace <NAMESPACE> \
   --set azure.existingSecret=my-azure-creds \
   --set azure.containerName=model-weights \
-  --set storage.pvcNamespace=production \
-  --set namespace=production
+  --set storage.pvcNamespace=<NAMESPACE> \
+  --set namespace=<NAMESPACE>
 ```
 
 ---
 
 ## Blob container layout
 
-All models share **one blob container**. Each `InferenceService` uses a different `--model` subpath:
+All models share one blob container. Each `InferenceService` uses a different subdirectory path:
 
 ```
 Azure Blob container: model-weights
@@ -174,7 +187,7 @@ Azure Blob container: model-weights
 └── phi-3-mini/         →  --model /mnt/models/phi-3-mini
 ```
 
-Adding a new model requires **zero chart changes** — just a new `InferenceService` pointing at the new subpath.
+Adding a new model requires no chart changes — just create a new `InferenceService` pointing at the new subdirectory.
 
 ---
 
@@ -191,13 +204,13 @@ Adding a new model requires **zero chart changes** — just a new `InferenceServ
 | `storage.mountPath` | `/mnt/azure-models` | Host path for the blobfuse2 mount |
 | `storage.pvcName` | `edge-blob-pvc` | PVC name your InferenceService references |
 | `storage.pvcNamespace` | `production` | Namespace where InferenceService pods run |
-| `storage.pvStorageSize` | `500Gi` | Advertised PV capacity (does not limit blob) |
+| `storage.pvStorageSize` | `500Gi` | Advertised PV capacity (does not limit blob storage) |
 | `storage.storageClassName` | `omni-local-storage` | StorageClass created by this chart |
-| `namespace` | `castai-omni` | **Must be offloaded.** Namespace for DaemonSet and supporting resources |
-| `reconcileInterval` | `30s` | Mount health check interval |
+| `namespace` | — | **Required.** Must be your offloaded namespace (has `liqo.io/scheduling-enabled=true`) |
+| `reconcileInterval` | `30s` | How often to check mount health and re-create PV/PVC if missing |
 | `healthPort` | `8080` | Port for `/healthz` and `/readyz` |
 | `nodeSelector` | `liqo.io/type: virtual-node` | Targets OMNI edge nodes only |
-| `tolerations` | OMNI taints (2) | Tolerates `virtual-node.omni.cast.ai/not-allowed` and `scheduling.cast.ai/node-template` |
+| `tolerations` | OMNI taints | Tolerates both required OMNI edge node taints |
 | `priorityClassName` | `system-node-critical` | Ensures mounter schedules before inference pods |
 | `resources.requests.cpu` | `50m` | |
 | `resources.requests.memory` | `64Mi` | |
@@ -212,7 +225,7 @@ Adding a new model requires **zero chart changes** — just a new `InferenceServ
 
 ```bash
 helm upgrade omni-blobfuse-mounter ./charts/omni-blobfuse-mounter \
-  --namespace <OFFLOADED_NAMESPACE> \
+  --namespace <NAMESPACE> \
   --reuse-values \
   --set image.tag=0.2.0
 ```
@@ -222,12 +235,12 @@ helm upgrade omni-blobfuse-mounter ./charts/omni-blobfuse-mounter \
 ## Uninstalling
 
 ```bash
-helm uninstall omni-blobfuse-mounter --namespace <OFFLOADED_NAMESPACE>
+helm uninstall omni-blobfuse-mounter --namespace <NAMESPACE>
 ```
 
-> **Note:** Helm does not delete PVs or PVCs created at runtime by the DaemonSet. Clean these up manually:
+> Helm does not delete PVs or PVCs created at runtime. Clean them up manually:
 > ```bash
-> kubectl delete pvc edge-blob-pvc -n <OFFLOADED_NAMESPACE>
+> kubectl delete pvc edge-blob-pvc -n <NAMESPACE>
 > kubectl delete pv -l app.kubernetes.io/name=omni-blobfuse-mounter
 > kubectl delete storageclass omni-local-storage
 > ```
@@ -238,75 +251,97 @@ helm uninstall omni-blobfuse-mounter --namespace <OFFLOADED_NAMESPACE>
 
 ### Pod shows `OffloadingBackOff`
 
-The namespace is not offloaded to OMNI. Run:
+The DaemonSet namespace is not offloaded to OMNI. Find the correct namespace:
+
 ```bash
 kubectl get namespaces -l liqo.io/scheduling-enabled=true
 ```
-Re-install using that namespace for both `--namespace` and `--set namespace=`.
+
+Reinstall using that namespace for both `--namespace` and `--set namespace=`.
+
+---
 
 ### DaemonSet shows `DESIRED: 0`
 
-The node has an untolerated taint. Check node taints:
+The edge node has an untolerated taint. Check what taints the node has:
+
 ```bash
 kubectl get node <NODE_NAME> -o jsonpath='{.spec.taints}'
 ```
-Add any missing taints to the `tolerations` list in your values file.
+
+Add any missing taints to `tolerations` in your values file and upgrade.
+
+---
 
 ### PVC stays `Pending` after pod is `Running`
 
-Stream the mounter logs:
+Stream the mounter logs to see what is happening:
+
 ```bash
-kubectl -n <OFFLOADED_NAMESPACE> logs -l app.kubernetes.io/name=omni-blobfuse-mounter -f
+kubectl -n <NAMESPACE> logs -l app.kubernetes.io/name=omni-blobfuse-mounter -f
 ```
 
 Common causes:
-- **Auth error** — wrong storage account name or key
-- **Firewall** — Azure Blob storage firewall blocking the edge node's egress IP. Add it to the allowlist or set "Allow access from: All networks"
-- **Empty mount path** — blobfuse2 refuses to mount over a directory that contains files from a previous (non-blobfuse2) mount
 
-### Verify Azure Blob is reachable directly (not via Liqo tunnel)
+| Symptom in logs | Fix |
+|---|---|
+| `authentication failed` or `auth error` | Wrong storage account name or key |
+| `mount directory is not empty` | A previous non-blobfuse2 mount exists at that path — reboot the node or unmount it manually |
+| No logs at all / pod keeps restarting | Check that the namespace is offloaded (`liqo.io/scheduling-enabled=true`) |
+| `firewall` or connection timeout | Azure Blob storage firewall is blocking the edge node's IP — add it to the allowlist or set "Allow access from: All networks" |
+
+---
+
+### Verify Azure Blob traffic bypasses the Liqo tunnel
+
+Run this inside the mounter pod to confirm traffic goes directly to Azure (not back through your AKS cluster):
 
 ```bash
-kubectl -n <OFFLOADED_NAMESPACE> exec -it <MOUNTER_POD> -- bash -c '
-  BLOB_IP=$(getent hosts <STORAGE_ACCOUNT>.blob.core.windows.net | awk "{print \$1}" | head -1)
-  echo "Blob IP: $BLOB_IP"
-  # Should be a public IP (not 10.x / 172.x / 192.168.x)
-  # Default route should be eth0, not a liqo/vxlan interface
-  cat /proc/net/route | awk "NR>1 && \$2==\"00000000\" {print \"Default route iface: \"\$1}"
-  # Confirm blobfuse2 mount (device=blobfuse2, not the host disk)
-  grep azure-models /proc/mounts
+kubectl -n <NAMESPACE> exec -it <MOUNTER_POD> -- bash -c '
+  echo "=== Resolved IP for Azure Blob ==="
+  getent hosts <STORAGE_ACCOUNT>.blob.core.windows.net | awk "{print \$1}"
+  echo "(should be a public IP, not 10.x / 172.x / 192.168.x)"
+  echo ""
+  echo "=== Default route interface ==="
+  cat /proc/net/route | awk "NR>1 && \$2==\"00000000\" {print \$1}"
+  echo "(should be eth0, not a liqo/vxlan interface)"
+  echo ""
+  echo "=== Active blobfuse2 mount ==="
+  grep blobfuse2 /proc/mounts
 '
 ```
 
+---
+
 ### Inference pod stays `Pending` after PVC is `Bound`
 
-The `InferenceService` is missing the OMNI taint tolerations or node selector. Add both tolerations shown in [Quick Start](#2-update-your-edge-inferenceservice).
+The `InferenceService` is missing the OMNI tolerations or nodeSelector. Both are required — see [Step 4](#step-4--update-your-inferenceservice).
 
 ---
 
 ## Security notes
 
-- The DaemonSet runs **privileged** (`securityContext.privileged: true`) — required for FUSE mounts.
+- The DaemonSet runs **privileged** — required for FUSE mounts.
 - Credentials are read from a Kubernetes Secret, never embedded in the DaemonSet spec.
-- The account key is written to a temp file (never in CLI args or process listings) and deleted immediately after mount.
-- blobfuse2 connects to `*.blob.core.windows.net` over **HTTPS port 443** — outbound directly from the edge node, not via the Liqo tunnel.
+- The account key is written to a temporary file (deleted immediately after mount) and never passed in CLI arguments or visible in process listings.
+- blobfuse2 connects to `*.blob.core.windows.net` over **HTTPS port 443** directly from the edge node — not via the Liqo tunnel.
 - For production, replace the static account key with **Azure AD Workload Identity** federation.
 
 ---
 
-## Running tests
+## Development
+
+### Run tests
 
 ```bash
-# Unit tests (no cluster needed)
+# Unit tests — no cluster required
 make test
 
 # Or directly
 go test ./... -v
 ```
 
----
-
-## Building the image
+### Build and push the Docker image
 
 ```bash
 make docker-build IMAGE_TAG=0.2.0
@@ -317,4 +352,4 @@ make docker-push  IMAGE_TAG=0.2.0
 
 ## Roadmap
 
-This chart is a POC bridge. Cast AI plans to ship a **native CSI driver for OMNI edge nodes** that will handle Azure Blob/Files mounting transparently, eliminating the need for this DaemonSet. When the CSI driver ships, revert your `InferenceService` PVC reference from `edge-blob-pvc` back to your original PVC and uninstall this chart.
+This chart is a bridge until Cast AI ships a **native CSI driver for OMNI edge nodes** that handles Azure Blob/Files mounting transparently. When that ships, revert your `InferenceService` PVC reference back to your original PVC and uninstall this chart.
