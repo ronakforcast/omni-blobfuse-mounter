@@ -10,11 +10,14 @@ RUN CGO_ENABLED=0 GOOS=linux go build -o /bin/omni-blobfuse-mounter ./cmd/mounte
 FROM ubuntu:22.04
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
-    fuse3 \
     curl \
-    && curl -LO https://packages.microsoft.com/repos/microsoft-ubuntu-jammy-prod/pool/main/b/blobfuse2/blobfuse2_2.3.0_ubuntu_22.04_amd64.deb \
-    && dpkg -i blobfuse2_2.3.0_ubuntu_22.04_amd64.deb \
-    && rm blobfuse2_2.3.0_ubuntu_22.04_amd64.deb \
+    gnupg \
+    && curl -sSL https://packages.microsoft.com/config/ubuntu/22.04/packages-microsoft-prod.deb -o /tmp/packages-microsoft-prod.deb \
+    && dpkg -i /tmp/packages-microsoft-prod.deb \
+    && rm /tmp/packages-microsoft-prod.deb \
+    && apt-get update && apt-get install -y --no-install-recommends \
+    fuse3 \
+    blobfuse2 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /bin/omni-blobfuse-mounter /bin/omni-blobfuse-mounter

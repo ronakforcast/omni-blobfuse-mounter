@@ -4,8 +4,8 @@
 
 # Container image for the mounter DaemonSet.
 image:
-  repository: castai/omni-blobfuse-mounter
-  tag: "0.1.0"
+  repository: ronakpatildocker/omni-blobfuse-mounter
+  tag: "0.1.2"
   pullPolicy: Always
 
 # -----------------------------------------------------------------------
@@ -77,9 +77,14 @@ nodeSelector:
   liqo.io/type: virtual-node
 
 tolerations:
+  # Required: allows the pod to run on OMNI virtual nodes
   - key: virtual-node.omni.cast.ai/not-allowed
     operator: Exists
     effect: NoExecute
+  # Required: Cast AI adds this taint to all edge nodes created from edge node templates
+  - key: scheduling.cast.ai/node-template
+    operator: Exists
+    effect: NoSchedule
 
 # Priority ensures the mounter DaemonSet pod is scheduled before inference pods.
 priorityClassName: system-node-critical
@@ -113,5 +118,10 @@ rbac:
 # -----------------------------------------------------------------------
 # Namespace for the DaemonSet and its supporting resources (Secret,
 # ConfigMap, ServiceAccount). The PVC is created in storage.pvcNamespace.
+#
+# IMPORTANT: This namespace MUST be offloaded to the OMNI edge nodes,
+# i.e. it must have the label liqo.io/scheduling-enabled=true.
+# Run: kubectl get namespaces -l liqo.io/scheduling-enabled=true
+# to find your offloaded namespace.
 # -----------------------------------------------------------------------
 namespace: castai-omni

@@ -1,0 +1,31 @@
+# Binaries
+/bin/
+mounter
+omni-blobfuse-mounter
+
+# Go build artifacts
+*.exe
+*.test
+*.out
+
+# Helm packaged charts
+dist/
+*.tgz
+
+# Credentials — never commit these
+*secret*.yaml
+!deploy/secret.example.yaml
+.env
+*.key
+*.pem
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Temp files written during local testing
+/tmp/
+blobfuse2-*.yaml

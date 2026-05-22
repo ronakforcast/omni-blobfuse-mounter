@@ -78,20 +78,20 @@ Otherwise, a Secret is created with the release fullname + "-azure-creds".
 Key within the Secret for the storage account name.
 */}}
 {{- define "omni-blobfuse-mounter.secretKeyAccountName" -}}
-{{- if .Values.azure.existingSecret }}
-{{- .Values.azure.existingSecretKeys.storageAccountName }}
-{{- else }}
+{{- if .Values.azure.existingSecret -}}
+{{- .Values.azure.existingSecretKeys.storageAccountName -}}
+{{- else -}}
 STORAGE_ACCOUNT_NAME
-{{- end }}
+{{- end -}}
 {{- end }}
 
 {{/*
 Key within the Secret for the storage account key.
 */}}
 {{- define "omni-blobfuse-mounter.secretKeyAccountKey" -}}
-{{- if .Values.azure.existingSecret }}
-{{- .Values.azure.existingSecretKeys.storageAccountKey }}
-{{- else }}
+{{- if .Values.azure.existingSecret -}}
+{{- .Values.azure.existingSecretKeys.storageAccountKey -}}
+{{- else -}}
 STORAGE_ACCOUNT_KEY
-{{- end }}
+{{- end -}}
 {{- end }}

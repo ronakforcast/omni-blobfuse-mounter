@@ -5,8 +5,8 @@ description: >
   a local PVC that KServe inference pods can consume — replacing the Azure Blob
   CSI driver which is not available on OMNI virtual nodes.
 type: application
-version: 0.1.0
-appVersion: "0.1.0"
+version: 0.1.2
+appVersion: "0.1.2"
 keywords:
   - cast-ai
   - omni
