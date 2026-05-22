@@ -319,16 +319,6 @@ The `InferenceService` is missing the OMNI tolerations or nodeSelector. Both are
 
 ---
 
-## Security notes
-
-- The DaemonSet runs **privileged** — required for FUSE mounts.
-- Credentials are read from a Kubernetes Secret, never embedded in the DaemonSet spec.
-- The account key is written to a temporary file (deleted immediately after mount) and never passed in CLI arguments or visible in process listings.
-- blobfuse2 connects to `*.blob.core.windows.net` over **HTTPS port 443** directly from the edge node — not via the Liqo tunnel.
-- For production, replace the static account key with **Azure AD Workload Identity** federation.
-
----
-
 ## Development
 
 ### Run tests
