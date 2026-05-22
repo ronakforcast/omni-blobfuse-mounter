@@ -1,0 +1,26 @@
+apiVersion: v2
+name: omni-blobfuse-mounter
+description: >
+  Mounts Azure Blob Storage on Cast AI OMNI edge nodes via blobfuse2, creating
+  a local PVC that KServe inference pods can consume — replacing the Azure Blob
+  CSI driver which is not available on OMNI virtual nodes.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords:
+  - cast-ai
+  - omni
+  - kserve
+  - blobfuse
+  - azure
+  - edge
+  - storage
+home: https://github.com/castai/omni-blobfuse-mounter
+sources:
+  - https://github.com/castai/omni-blobfuse-mounter
+maintainers:
+  - name: Cast AI
+    email: support@cast.ai
+annotations:
+  cast.ai/component: storage
+  cast.ai/product: omni

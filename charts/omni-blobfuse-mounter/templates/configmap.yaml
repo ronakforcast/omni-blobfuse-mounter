@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "omni-blobfuse-mounter.fullname" . }}-config
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "omni-blobfuse-mounter.labels" . | nindent 4 }}
+data:
+  CONTAINER_NAME: {{ .Values.azure.containerName | quote }}
+  MOUNT_PATH: {{ .Values.storage.mountPath | quote }}
+  PVC_NAME: {{ .Values.storage.pvcName | quote }}
+  PVC_NAMESPACE: {{ .Values.storage.pvcNamespace | quote }}
+  PV_STORAGE_SIZE: {{ .Values.storage.pvStorageSize | quote }}
+  STORAGE_CLASS_NAME: {{ .Values.storage.storageClassName | quote }}
+  RECONCILE_INTERVAL: {{ .Values.reconcileInterval | quote }}
+  HEALTH_PORT: {{ .Values.healthPort | quote }}

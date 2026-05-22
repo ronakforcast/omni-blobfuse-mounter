@@ -1,0 +1,55 @@
+omni-blobfuse-mounter {{ .Chart.AppVersion }} installed.
+
+The DaemonSet is now running on all OMNI edge nodes
+(nodeSelector: liqo.io/type=virtual-node).
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+NEXT STEP: Update your edge InferenceService YAML
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Change the PVC reference in your KServe InferenceService from:
+
+  volumes:
+    - name: model-volume
+      persistentVolumeClaim:
+        claimName: azure-file-pvc-name      # ← remove this
+
+To:
+
+  volumes:
+    - name: model-volume
+      persistentVolumeClaim:
+        claimName: {{ .Values.storage.pvcName }}   # ← use this
+  tolerations:
+    - key: virtual-node.omni.cast.ai/not-allowed
+      operator: Exists
+      effect: NoExecute
+  nodeSelector:
+    liqo.io/type: virtual-node
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+CHECK STATUS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  # DaemonSet pods on edge nodes
+  kubectl -n {{ .Values.namespace }} get pods -l app.kubernetes.io/name={{ include "omni-blobfuse-mounter.name" . }}
+
+  # PVC created by the mounter (appears once first edge node is ready)
+  kubectl -n {{ .Values.storage.pvcNamespace }} get pvc {{ .Values.storage.pvcName }}
+
+  # PV created per edge node
+  kubectl get pv -l app.kubernetes.io/name={{ include "omni-blobfuse-mounter.name" . }}
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+TROUBLESHOOTING
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  # Stream mounter logs on a specific edge node
+  kubectl -n {{ .Values.namespace }} logs -l app.kubernetes.io/name={{ include "omni-blobfuse-mounter.name" . }} -f
+
+  # Check that Azure Blob is reachable directly from the edge node
+  kubectl -n {{ .Values.namespace }} exec -it <mounter-pod> -- \
+    curl -I https://{{ .Values.azure.storageAccountName }}.blob.core.windows.net
+
+See the full README at https://github.com/castai/omni-blobfuse-mounter for
+troubleshooting steps and configuration reference.

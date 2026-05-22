@@ -1,0 +1,117 @@
+# -----------------------------------------------------------------------
+# omni-blobfuse-mounter — default values
+# -----------------------------------------------------------------------
+
+# Container image for the mounter DaemonSet.
+image:
+  repository: castai/omni-blobfuse-mounter
+  tag: "0.1.0"
+  pullPolicy: Always
+
+# -----------------------------------------------------------------------
+# Azure Blob Storage credentials
+#
+# Option A (recommended for quick start): set storageAccountName and
+# storageAccountKey — the chart creates a Secret for you.
+#
+# Option B (production): pre-create the Secret yourself and set
+# existingSecret to its name. Leave storageAccountName/Key empty.
+# -----------------------------------------------------------------------
+azure:
+  # Name of your Azure Storage Account (e.g. "mymodelstorage")
+  storageAccountName: ""
+  # Storage Account key — found under Security+networking → Access keys
+  storageAccountKey: ""
+  # Blob container that holds all model weight directories
+  containerName: "model-weights"
+
+  # Option B: name of an existing Secret that has the two keys below.
+  # If set, storageAccountName / storageAccountKey above are ignored.
+  existingSecret: ""
+  existingSecretKeys:
+    storageAccountName: "STORAGE_ACCOUNT_NAME"
+    storageAccountKey: "STORAGE_ACCOUNT_KEY"
+
+# -----------------------------------------------------------------------
+# Storage configuration
+# -----------------------------------------------------------------------
+storage:
+  # Absolute path on the edge node host where blobfuse2 mounts the container.
+  # Must match the hostPath volume in the DaemonSet spec — do not change
+  # unless you also update your InferenceService volumeMount paths.
+  mountPath: "/mnt/azure-models"
+
+  # Name of the PVC the chart creates in pvcNamespace.
+  # Must match `claimName` in your edge InferenceService YAML.
+  pvcName: "edge-blob-pvc"
+
+  # Kubernetes namespace where your KServe InferenceService pods run.
+  # The PVC is created here so inference pods can bind to it.
+  pvcNamespace: "production"
+
+  # Capacity advertised on the PV. Does not limit actual blob storage.
+  # Set this to roughly the total size of all model weight directories.
+  pvStorageSize: "500Gi"
+
+  # StorageClass created by this chart. Change only if you have a naming conflict.
+  storageClassName: "omni-local-storage"
+
+# -----------------------------------------------------------------------
+# DaemonSet behaviour
+# -----------------------------------------------------------------------
+
+# How often the reconcile loop checks that the blobfuse2 mount is healthy
+# and that the PV/PVC still exist. Accepts Go duration strings: 30s, 1m, etc.
+reconcileInterval: "30s"
+
+# HTTP port exposed by the mounter for Kubernetes liveness/readiness probes.
+healthPort: 8080
+
+# -----------------------------------------------------------------------
+# OMNI edge node targeting
+#
+# These defaults match the labels and taints Cast AI OMNI applies to all
+# virtual edge nodes. Only change if your cluster uses custom labels.
+# -----------------------------------------------------------------------
+nodeSelector:
+  liqo.io/type: virtual-node
+
+tolerations:
+  - key: virtual-node.omni.cast.ai/not-allowed
+    operator: Exists
+    effect: NoExecute
+
+# Priority ensures the mounter DaemonSet pod is scheduled before inference pods.
+priorityClassName: system-node-critical
+
+# -----------------------------------------------------------------------
+# Resource requests/limits for the mounter container.
+# blobfuse2 is lightweight — these defaults are conservative.
+# -----------------------------------------------------------------------
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+# -----------------------------------------------------------------------
+# RBAC
+# -----------------------------------------------------------------------
+serviceAccount:
+  # Set to false to manage the ServiceAccount yourself.
+  create: true
+  # Override the generated name. Defaults to the Helm release fullname.
+  name: ""
+  annotations: {}
+
+rbac:
+  # Set to false to manage ClusterRole/ClusterRoleBinding yourself.
+  create: true
+
+# -----------------------------------------------------------------------
+# Namespace for the DaemonSet and its supporting resources (Secret,
+# ConfigMap, ServiceAccount). The PVC is created in storage.pvcNamespace.
+# -----------------------------------------------------------------------
+namespace: castai-omni

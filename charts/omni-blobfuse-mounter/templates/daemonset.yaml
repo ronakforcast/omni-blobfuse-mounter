@@ -1,0 +1,144 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "omni-blobfuse-mounter.fullname" . }}
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "omni-blobfuse-mounter.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "omni-blobfuse-mounter.selectorLabels" . | nindent 6 }}
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        {{- include "omni-blobfuse-mounter.selectorLabels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "omni-blobfuse-mounter.serviceAccountName" . }}
+
+      # Target only OMNI virtual edge nodes.
+      nodeSelector:
+        {{- toYaml .Values.nodeSelector | nindent 8 }}
+
+      tolerations:
+        {{- toYaml .Values.tolerations | nindent 8 }}
+
+      priorityClassName: {{ .Values.priorityClassName }}
+      terminationGracePeriodSeconds: 60
+
+      containers:
+        - name: mounter
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+
+          securityContext:
+            privileged: true
+            capabilities:
+              add: ["SYS_ADMIN"]
+
+          env:
+            # Azure Blob credentials from Secret
+            - name: STORAGE_ACCOUNT_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "omni-blobfuse-mounter.secretName" . }}
+                  key: {{ include "omni-blobfuse-mounter.secretKeyAccountName" . }}
+            - name: STORAGE_ACCOUNT_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "omni-blobfuse-mounter.secretName" . }}
+                  key: {{ include "omni-blobfuse-mounter.secretKeyAccountKey" . }}
+
+            # Non-secret config from ConfigMap
+            - name: CONTAINER_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "omni-blobfuse-mounter.fullname" . }}-config
+                  key: CONTAINER_NAME
+            - name: MOUNT_PATH
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "omni-blobfuse-mounter.fullname" . }}-config
+                  key: MOUNT_PATH
+            - name: PVC_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "omni-blobfuse-mounter.fullname" . }}-config
+                  key: PVC_NAME
+            - name: PVC_NAMESPACE
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "omni-blobfuse-mounter.fullname" . }}-config
+                  key: PVC_NAMESPACE
+            - name: PV_STORAGE_SIZE
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "omni-blobfuse-mounter.fullname" . }}-config
+                  key: PV_STORAGE_SIZE
+            - name: STORAGE_CLASS_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "omni-blobfuse-mounter.fullname" . }}-config
+                  key: STORAGE_CLASS_NAME
+            - name: RECONCILE_INTERVAL
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "omni-blobfuse-mounter.fullname" . }}-config
+                  key: RECONCILE_INTERVAL
+            - name: HEALTH_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "omni-blobfuse-mounter.fullname" . }}-config
+                  key: HEALTH_PORT
+
+            # Injected by Kubernetes — used to name the PV per node.
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+
+          volumeMounts:
+            # Bidirectional so the FUSE mount is visible to inference pods on this node.
+            - name: azure-models-mount
+              mountPath: {{ .Values.storage.mountPath }}
+              mountPropagation: Bidirectional
+            - name: dev-fuse
+              mountPath: /dev/fuse
+
+          ports:
+            - name: health
+              containerPort: {{ .Values.healthPort }}
+              protocol: TCP
+
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 30
+            periodSeconds: 60
+            failureThreshold: 3
+
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            failureThreshold: 3
+
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+
+      volumes:
+        - name: azure-models-mount
+          hostPath:
+            path: {{ .Values.storage.mountPath }}
+            type: DirectoryOrCreate
+        - name: dev-fuse
+          hostPath:
+            path: /dev/fuse
+            type: CharDevice
