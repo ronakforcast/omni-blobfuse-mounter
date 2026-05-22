@@ -1,0 +1,33 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: omni-blobfuse-config
+  namespace: castai-omni
+  labels:
+    app.kubernetes.io/name: omni-blobfuse-mounter
+    app.kubernetes.io/part-of: cast-ai-omni
+data:
+  # Azure Blob container that holds all model weights.
+  # All models share one container; InferenceServices use different --model subpaths.
+  CONTAINER_NAME: "model-weights"
+
+  # Host path where blobfuse2 mounts the blob container.
+  # Must match the hostPath volume in the DaemonSet spec.
+  MOUNT_PATH: "/mnt/azure-models"
+
+  # PVC name that edge KServe InferenceService specs reference.
+  # Must match claimName in the edge InferenceService YAML.
+  PVC_NAME: "edge-blob-pvc"
+
+  # Namespace where KServe InferenceService pods run.
+  PVC_NAMESPACE: "production"
+
+  # Storage capacity advertised by the PV. Does not limit actual blob storage —
+  # it only needs to be <= the blob container size.
+  PV_STORAGE_SIZE: "500Gi"
+
+  # How often the reconcile loop checks mount health and recreates PV/PVC if missing.
+  RECONCILE_INTERVAL: "30s"
+
+  # HTTP port for /healthz and /readyz endpoints.
+  HEALTH_PORT: "8080"

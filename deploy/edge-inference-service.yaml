@@ -1,0 +1,166 @@
+# Edge InferenceService for Cast AI OMNI edge nodes.
+#
+# Differences from the standard AKS InferenceService:
+#   1. claimName: edge-blob-pvc  (created by omni-blobfuse-mounter DaemonSet)
+#      instead of: azure-file-pvc-name  (Azure Files CSI — not available on edge)
+#   2. tolerations / nodeSelector to target OMNI edge GPU nodes.
+#   3. --model subpath points to the model directory inside the blobfuse2 mount.
+#
+# The edge-blob-pvc is created by the DaemonSet after blobfuse2 mount succeeds.
+# This pod will remain Pending until that PVC exists — providing a natural
+# readiness gate with zero extra coordination logic.
+#
+apiVersion: serving.kserve.io/v1alpha1
+kind: LLMInferenceService
+metadata:
+  name: llama-70b-edge
+  namespace: production
+  labels:
+    app.kubernetes.io/part-of: pw-mlops
+    cast.ai/workload: edge
+spec:
+  model:
+    # Model weights are served from the blobfuse2 mount via PVC subpath.
+    # Azure Blob layout: model-weights/llama-70b/  → /mnt/models/llama-70b/
+    name: meta-llama/Llama-2-70b-hf
+    criticality: High
+
+  parallelism:
+    tensor: 4
+    data: 8
+    dataLocal: 4
+
+  replicas: 2
+
+  template:
+    # ---------------------------------------------------------------
+    # OMNI edge node targeting — identical to DaemonSet tolerations.
+    # ---------------------------------------------------------------
+    tolerations:
+      - key: virtual-node.omni.cast.ai/not-allowed
+        operator: Exists
+        effect: NoExecute
+    nodeSelector:
+      liqo.io/type: virtual-node
+      nvidia.com/gpu.product: NVIDIA-H100-80GB-HBM3  # target H100 edge nodes
+
+    volumes:
+      # edge-blob-pvc is the hostPath-backed PVC created by omni-blobfuse-mounter.
+      # It is bound to /mnt/azure-models on the edge node (blobfuse2 FUSE mount).
+      - name: azure-models-volume
+        persistentVolumeClaim:
+          claimName: edge-blob-pvc   # ← the key difference from AKS deployment
+          readOnly: true
+
+    containers:
+      - name: main
+        image: vllm/vllm-openai:latest
+        args:
+          - "--model"
+          - "/mnt/models/llama-70b"   # subpath within the blobfuse2 mount
+          - "--tensor-parallel-size"
+          - "4"
+          - "--served-model-name"
+          - "llama-70b"
+        resources:
+          limits:
+            nvidia.com/gpu: "4"
+            rdma/roce: "1"
+        volumeMounts:
+          - name: azure-models-volume
+            mountPath: /mnt/models   # entire blob container visible here
+            readOnly: true
+
+  worker:
+    tolerations:
+      - key: virtual-node.omni.cast.ai/not-allowed
+        operator: Exists
+        effect: NoExecute
+    nodeSelector:
+      liqo.io/type: virtual-node
+
+    volumes:
+      - name: azure-models-volume
+        persistentVolumeClaim:
+          claimName: edge-blob-pvc
+          readOnly: true
+
+    containers:
+      - name: main
+        image: vllm/vllm-openai:latest
+        args:
+          - "--model"
+          - "/mnt/models/llama-70b"
+          - "--tensor-parallel-size"
+          - "4"
+        resources:
+          limits:
+            nvidia.com/gpu: "4"
+            rdma/roce: "1"
+        volumeMounts:
+          - name: azure-models-volume
+            mountPath: /mnt/models
+            readOnly: true
+
+  router:
+    gateway: {}
+    route:
+      http:
+        spec:
+          rules:
+            - timeouts:
+                request: "300s"
+                backendRequest: "300s"
+    scheduler: {}
+
+---
+# A10 variant — same pattern, different GPU nodeSelector and model subpath.
+apiVersion: serving.kserve.io/v1alpha1
+kind: LLMInferenceService
+metadata:
+  name: mistral-7b-edge-a10
+  namespace: production
+  labels:
+    app.kubernetes.io/part-of: pw-mlops
+    cast.ai/workload: edge
+spec:
+  model:
+    name: mistralai/Mistral-7B-v0.1
+    criticality: Medium
+
+  replicas: 1
+
+  template:
+    tolerations:
+      - key: virtual-node.omni.cast.ai/not-allowed
+        operator: Exists
+        effect: NoExecute
+    nodeSelector:
+      liqo.io/type: virtual-node
+      nvidia.com/gpu.product: NVIDIA-A10G
+
+    volumes:
+      - name: azure-models-volume
+        persistentVolumeClaim:
+          claimName: edge-blob-pvc   # same PVC — different model subpath below
+          readOnly: true
+
+    containers:
+      - name: main
+        image: vllm/vllm-openai:latest
+        args:
+          - "--model"
+          - "/mnt/models/mistral-7b"  # ← different subpath, same PVC
+          - "--tensor-parallel-size"
+          - "1"
+        resources:
+          limits:
+            nvidia.com/gpu: "1"
+        volumeMounts:
+          - name: azure-models-volume
+            mountPath: /mnt/models
+            readOnly: true
+
+  router:
+    gateway: {}
+    scheduler: {}

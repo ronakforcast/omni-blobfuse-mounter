@@ -1,0 +1,14 @@
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: omni-local-storage
+  labels:
+    app.kubernetes.io/part-of: cast-ai-omni
+    app.kubernetes.io/component: storage
+provisioner: kubernetes.io/no-provisioner
+# WaitForFirstConsumer ensures the PV is only bound after a pod is scheduled
+# to a node, allowing the scheduler to pick the node that has the local data.
+# The DaemonSet creates PVs manually so this is never triggered — it is set
+# here for correctness in case the scheduler evaluates it.
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Retain
